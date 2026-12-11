@@ -31,7 +31,7 @@ func main() {
 	if toCompile != nil {
 		err := compileToIL(*toCompile, output)
 		if err != nil {
-			fmt.Printf("Failed to compile: " + err.Error())
+			fmt.Printf("Failed to compile: %s\n", err)
 			os.Exit(1)
 		}
 		return
@@ -52,25 +52,7 @@ func build(sources []string, output *string) error {
 	schema := semantic.NewSchema()
 
 	for _, source := range sources {
-		var ir *intermediate.Namespace
-		var err error
-		switch filepath.Ext(source) {
-		case ".ksl":
-			ir, err = ksl.Compile(openRead(source))
-			if err != nil {
-				if errors.Is(err, ksl.ErrSyntaxError) {
-					return fmt.Errorf("%w:\nfile %s", err, source)
-				}
-				return err
-			}
-		case ".json":
-			ir, err = intermediate.Load(openRead(source))
-			if err != nil {
-				return err
-			}
-		}
-
-		namespace, err := ir.ToSemantic()
+		namespace, err := loadNamespace(source)
 		if err != nil {
 			return err
 		}
@@ -96,31 +78,81 @@ func build(sources []string, output *string) error {
 		return err
 	}
 
-	var file io.Writer
+	outPath := "schema.zed"
 	if output != nil {
-		file = openWrite(*output)
-	} else {
-		file = openWrite("schema.zed")
+		outPath = *output
 	}
 
-	_, err = io.WriteString(file, generated)
-	return err
-}
-
-func compileToIL(source string, output *string) error {
-	ir, err := ksl.Compile(openRead(source))
+	file, err := openWrite(outPath)
 	if err != nil {
 		return err
 	}
 
-	var file io.Writer
-	if output == nil {
-		file = openWrite(changeExtension(source, ".json"))
-	} else {
-		file = openWrite(*output)
+	_, err = io.WriteString(file, generated)
+	if cerr := file.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+func loadNamespace(source string) (*semantic.Namespace, error) {
+	ext := filepath.Ext(source)
+	switch ext {
+	case ".ksl", ".json":
+	default:
+		return nil, fmt.Errorf("unsupported source extension %q", ext)
 	}
 
-	return intermediate.Store(ir, file)
+	file, err := openRead(source)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	var ir *intermediate.Namespace
+	switch ext {
+	case ".ksl":
+		ir, err = ksl.Compile(file)
+		if err != nil && errors.Is(err, ksl.ErrSyntaxError) {
+			return nil, fmt.Errorf("%w:\nfile %s", err, source)
+		}
+	case ".json":
+		ir, err = intermediate.Load(file)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return ir.ToSemantic()
+}
+
+func compileToIL(source string, output *string) error {
+	in, err := openRead(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	ir, err := ksl.Compile(in)
+	if err != nil {
+		return err
+	}
+
+	outPath := changeExtension(source, ".json")
+	if output != nil {
+		outPath = *output
+	}
+
+	file, err := openWrite(outPath)
+	if err != nil {
+		return err
+	}
+
+	err = intermediate.Store(ir, file)
+	if cerr := file.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 func changeExtension(path, newExt string) string {
@@ -129,20 +161,10 @@ func changeExtension(path, newExt string) string {
 	return path + newExt
 }
 
-func openRead(file string) io.Reader {
-	f, err := os.Open(file)
-	if err != nil {
-		panic(err)
-	}
-
-	return f
+func openRead(file string) (*os.File, error) {
+	return os.Open(file)
 }
 
-func openWrite(file string) io.Writer {
-	f, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
-	if err != nil {
-		panic(err)
-	}
-
-	return f
+func openWrite(file string) (*os.File, error) {
+	return os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 }
