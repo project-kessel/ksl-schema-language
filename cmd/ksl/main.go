@@ -52,40 +52,7 @@ func build(sources []string, output *string) error {
 	schema := semantic.NewSchema()
 
 	for _, source := range sources {
-		var ir *intermediate.Namespace
-		var err error
-		ext := filepath.Ext(source)
-		switch ext {
-		case ".ksl":
-			file, openErr := openRead(source)
-			if openErr != nil {
-				return openErr
-			}
-			defer file.Close()
-
-			ir, err = ksl.Compile(file)
-			if err != nil {
-				if errors.Is(err, ksl.ErrSyntaxError) {
-					return fmt.Errorf("%w:\nfile %s", err, source)
-				}
-				return err
-			}
-		case ".json":
-			file, openErr := openRead(source)
-			if openErr != nil {
-				return openErr
-			}
-			defer file.Close()
-
-			ir, err = intermediate.Load(file)
-			if err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unsupported source extension %q", ext)
-		}
-
-		namespace, err := ir.ToSemantic()
+		namespace, err := loadNamespace(source)
 		if err != nil {
 			return err
 		}
@@ -120,10 +87,43 @@ func build(sources []string, output *string) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
 
 	_, err = io.WriteString(file, generated)
+	if cerr := file.Close(); err == nil {
+		err = cerr
+	}
 	return err
+}
+
+func loadNamespace(source string) (*semantic.Namespace, error) {
+	ext := filepath.Ext(source)
+	switch ext {
+	case ".ksl", ".json":
+	default:
+		return nil, fmt.Errorf("unsupported source extension %q", ext)
+	}
+
+	file, err := openRead(source)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	var ir *intermediate.Namespace
+	switch ext {
+	case ".ksl":
+		ir, err = ksl.Compile(file)
+		if err != nil && errors.Is(err, ksl.ErrSyntaxError) {
+			return nil, fmt.Errorf("%w:\nfile %s", err, source)
+		}
+	case ".json":
+		ir, err = intermediate.Load(file)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return ir.ToSemantic()
 }
 
 func compileToIL(source string, output *string) error {
@@ -147,9 +147,12 @@ func compileToIL(source string, output *string) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
 
-	return intermediate.Store(ir, file)
+	err = intermediate.Store(ir, file)
+	if cerr := file.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 func changeExtension(path, newExt string) string {
