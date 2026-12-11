@@ -2,6 +2,7 @@ package intermediate
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 
@@ -96,6 +97,7 @@ func LoadFile(filename string) (*Namespace, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer file.Close()
 
 	return Load(file)
 }
@@ -136,6 +138,9 @@ func (b *RelationBody) ToSemantic() (semantic.RelationExpression, error) {
 	case "nested_reference":
 		return semantic.NewReferenceRelationExpression(b.Relation, &b.SubRelation), nil
 	case "union", "intersect", "except":
+		if b.Left == nil || b.Right == nil {
+			return nil, fmt.Errorf("relation body of kind %q requires left and right", b.Kind)
+		}
 		left, err := b.Left.ToSemantic()
 		if err != nil {
 			return nil, err
@@ -332,6 +337,9 @@ func (dr *DynamicRelationBody) ToSemantic() (semantic.DynamicRelationBody, error
 		}
 		return &semantic.DynamicReferenceRelationExpression{Relation: relation, SubRelation: subrelation}, nil
 	case "union", "intersect", "except":
+		if dr.Left == nil || dr.Right == nil {
+			return nil, fmt.Errorf("dynamic relation body of kind %q requires left and right", dr.Kind)
+		}
 		left, err := dr.Left.ToSemantic()
 		if err != nil {
 			return nil, err
