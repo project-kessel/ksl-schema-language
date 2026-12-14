@@ -126,28 +126,12 @@ func (b *RelationBody) ToSemantic() (semantic.RelationExpression, error) {
 
 	switch b.Kind {
 	case "self":
-		cardinality, err := toCardinality(b.Cardinality)
-		if err != nil {
-			return nil, err
-		}
-
-		types := make([]*semantic.TypeReference, 0)
-		for _, t := range b.Types {
-			if t == nil {
-				return nil, fmt.Errorf("relation body of kind %q has a null type reference", b.Kind)
-			}
-			types = append(types, semantic.NewTypeReference(t.Namespace, t.Name, t.SubRelation, t.All))
-		}
-
-		return semantic.NewSelfRelationExpression(types, cardinality), nil
+		return toSelfRelationExpression(b.Cardinality, b.Types)
 	case "reference":
 		return semantic.NewReferenceRelationExpression(b.Relation, nil), nil
 	case "nested_reference":
 		return semantic.NewReferenceRelationExpression(b.Relation, &b.SubRelation), nil
 	case "union", "intersect", "except":
-		if b.Left == nil || b.Right == nil {
-			return nil, fmt.Errorf("relation body of kind %q requires left and right", b.Kind)
-		}
 		left, err := b.Left.ToSemantic()
 		if err != nil {
 			return nil, err
@@ -173,10 +157,6 @@ func (r *Relation) ToSemantic(t *semantic.Type) (*semantic.Relation, error) {
 		return nil, err
 	}
 
-	if r.Body == nil {
-		return nil, fmt.Errorf("relation %q has no body", r.Name)
-	}
-
 	b, err := r.Body.ToSemantic()
 	if err != nil {
 		return nil, err
@@ -187,11 +167,8 @@ func (r *Relation) ToSemantic(t *semantic.Type) (*semantic.Relation, error) {
 		return nil, err
 	}
 
-	for _, e := range r.Extensions {
-		if e == nil {
-			return nil, fmt.Errorf("relation %q has a null extension reference", r.Name)
-		}
-		sr.AddExtension(e.ToSemantic())
+	if err := addExtensions(r.Extensions, sr.AddExtension); err != nil {
+		return nil, err
 	}
 
 	return sr, nil
@@ -209,18 +186,11 @@ func (t *Type) ToSemantic(m *semantic.Namespace) (*semantic.Type, error) {
 
 	st := semantic.NewType(t.Name, m, v)
 
-	for _, e := range t.Extensions {
-		if e == nil {
-			return nil, fmt.Errorf("type %q has a null extension reference", t.Name)
-		}
-		st.AddExtension(e.ToSemantic())
+	if err := addExtensions(t.Extensions, st.AddExtension); err != nil {
+		return nil, err
 	}
 
 	for _, r := range t.Relations {
-		if r == nil {
-			return nil, fmt.Errorf("type %q has a null relation", t.Name)
-		}
-
 		sr, err := r.ToSemantic(st)
 		if err != nil {
 			return nil, err
@@ -235,20 +205,17 @@ func (t *Type) ToSemantic(m *semantic.Namespace) (*semantic.Type, error) {
 }
 
 func (m *Namespace) ToSemantic() (*semantic.Namespace, error) {
+	if m == nil {
+		return nil, fmt.Errorf("namespace is missing")
+	}
+
 	sm := semantic.NewNamespace(m.Name, m.Imports)
 
-	for _, e := range m.ExtensionReferences {
-		if e == nil {
-			return nil, fmt.Errorf("namespace %q has a null extension reference", m.Name)
-		}
-		sm.AddExtensionReference(e.ToSemantic())
+	if err := addExtensions(m.ExtensionReferences, sm.AddExtensionReference); err != nil {
+		return nil, err
 	}
 
 	for _, t := range m.Types {
-		if t == nil {
-			return nil, fmt.Errorf("namespace %q has a null type", m.Name)
-		}
-
 		st, err := t.ToSemantic(sm)
 		if err != nil {
 			return nil, err
@@ -260,10 +227,6 @@ func (m *Namespace) ToSemantic() (*semantic.Namespace, error) {
 	}
 
 	for _, e := range m.ExtensionDefinitions {
-		if e == nil {
-			return nil, fmt.Errorf("namespace %q has a null extension definition", m.Name)
-		}
-
 		converted, err := e.ToSemantic()
 		if err != nil {
 			return nil, err
@@ -294,10 +257,6 @@ func (e *ExtensionDefinition) ToSemantic() (*semantic.Extension, error) {
 
 	types := []*semantic.DynamicType{}
 	for _, dt := range e.Types {
-		if dt == nil {
-			return nil, fmt.Errorf("extension %q has a null type", e.Name)
-		}
-
 		t, err := dt.ToSemantic()
 		if err != nil {
 			return nil, err
@@ -313,10 +272,6 @@ func (dt *DynamicType) ToSemantic() (*semantic.DynamicType, error) {
 		return nil, fmt.Errorf("dynamic type is missing")
 	}
 
-	if dt.Name == nil {
-		return nil, fmt.Errorf("dynamic type has no name")
-	}
-
 	name, err := dt.Name.ToSemantic()
 	if err != nil {
 		return nil, err
@@ -329,10 +284,6 @@ func (dt *DynamicType) ToSemantic() (*semantic.DynamicType, error) {
 
 	relations := []*semantic.DynamicRelation{}
 	for _, r := range dt.Relations {
-		if r == nil {
-			return nil, fmt.Errorf("dynamic type has a null relation")
-		}
-
 		sr, err := r.ToSemantic()
 		if err != nil {
 			return nil, err
@@ -347,10 +298,6 @@ func (dt *DynamicType) ToSemantic() (*semantic.DynamicType, error) {
 func (dr *DynamicRelation) ToSemantic() (*semantic.DynamicRelation, error) {
 	if dr == nil {
 		return nil, fmt.Errorf("dynamic relation is missing")
-	}
-
-	if dr.Name == nil {
-		return nil, fmt.Errorf("dynamic relation has no name")
 	}
 
 	name, err := dr.Name.ToSemantic()
@@ -378,39 +325,14 @@ func (dr *DynamicRelationBody) ToSemantic() (semantic.DynamicRelationBody, error
 
 	switch dr.Kind {
 	case "self":
-		cardinality, err := toCardinality(dr.Cardinality)
-		if err != nil {
-			return nil, err
-		}
-
-		types := make([]*semantic.TypeReference, 0)
-		for _, t := range dr.Types {
-			if t == nil {
-				return nil, fmt.Errorf("dynamic relation body of kind %q has a null type reference", dr.Kind)
-			}
-			types = append(types, semantic.NewTypeReference(t.Namespace, t.Name, t.SubRelation, t.All))
-		}
-
-		return semantic.NewSelfRelationExpression(types, cardinality), nil
-	case "reference":
-		if dr.Relation == nil {
-			return nil, fmt.Errorf("reference body requires a relation")
-		}
-		relation, err := dr.Relation.ToSemantic()
-		if err != nil {
-			return nil, err
-		}
-		return &semantic.DynamicReferenceRelationExpression{Relation: relation}, nil
-	case "nested_reference":
-		if dr.Relation == nil {
-			return nil, fmt.Errorf("nested_reference body requires a relation")
-		}
+		return toSelfRelationExpression(dr.Cardinality, dr.Types)
+	case "reference", "nested_reference":
 		relation, err := dr.Relation.ToSemantic()
 		if err != nil {
 			return nil, err
 		}
 		var subrelation semantic.Name
-		if dr.SubRelation != nil {
+		if dr.Kind == "nested_reference" && dr.SubRelation != nil {
 			subrelation, err = dr.SubRelation.ToSemantic()
 			if err != nil {
 				return nil, err
@@ -418,9 +340,6 @@ func (dr *DynamicRelationBody) ToSemantic() (semantic.DynamicRelationBody, error
 		}
 		return &semantic.DynamicReferenceRelationExpression{Relation: relation, SubRelation: subrelation}, nil
 	case "union", "intersect", "except":
-		if dr.Left == nil || dr.Right == nil {
-			return nil, fmt.Errorf("dynamic relation body of kind %q requires left and right", dr.Kind)
-		}
 		left, err := dr.Left.ToSemantic()
 		if err != nil {
 			return nil, err
@@ -447,10 +366,6 @@ func (dn *DynamicName) ToSemantic() (semantic.Name, error) {
 	case "template":
 		segments := []semantic.Name{}
 		for _, segment := range dn.Segments {
-			if segment == nil {
-				return nil, fmt.Errorf("templated name has a null segment")
-			}
-
 			converted, err := segment.ToSemantic()
 			if err != nil {
 				return nil, err
@@ -464,6 +379,33 @@ func (dn *DynamicName) ToSemantic() (semantic.Name, error) {
 	}
 
 	return nil, semantic.ErrSymbolNotFound
+}
+
+func toSelfRelationExpression(cardinalityStr string, rawTypes []*TypeReference) (*semantic.SelfRelationExpression, error) {
+	cardinality, err := toCardinality(cardinalityStr)
+	if err != nil {
+		return nil, err
+	}
+
+	types := make([]*semantic.TypeReference, 0, len(rawTypes))
+	for _, t := range rawTypes {
+		if t == nil {
+			return nil, fmt.Errorf("self relation body has a null type reference")
+		}
+		types = append(types, semantic.NewTypeReference(t.Namespace, t.Name, t.SubRelation, t.All))
+	}
+
+	return semantic.NewSelfRelationExpression(types, cardinality), nil
+}
+
+func addExtensions(exts []*ExtensionReference, add func(*semantic.ExtensionReference)) error {
+	for _, e := range exts {
+		if e == nil {
+			return fmt.Errorf("extension reference is missing")
+		}
+		add(e.ToSemantic())
+	}
+	return nil
 }
 
 func toVisibility(v string) (semantic.Visibility, error) {

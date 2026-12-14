@@ -84,43 +84,31 @@ func build(sources []string, output *string) error {
 		outPath = *output
 	}
 
-	file, err := openWrite(outPath)
-	if err != nil {
-		return err
-	}
-
-	_, err = io.WriteString(file, generated)
-	if cerr := file.Close(); err == nil {
-		err = cerr
-	}
-	return err
+	return os.WriteFile(outPath, []byte(generated), 0644)
 }
 
 func loadNamespace(source string) (*semantic.Namespace, error) {
-	ext := filepath.Ext(source)
-	switch ext {
-	case ".ksl", ".json":
+	var load func(io.Reader) (*intermediate.Namespace, error)
+	switch ext := filepath.Ext(source); ext {
+	case ".ksl":
+		load = ksl.Compile
+	case ".json":
+		load = intermediate.Load
 	default:
 		return nil, fmt.Errorf("unsupported source extension %q", ext)
 	}
 
-	file, err := openRead(source)
+	file, err := os.Open(source)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
 
-	var ir *intermediate.Namespace
-	switch ext {
-	case ".ksl":
-		ir, err = ksl.Compile(file)
-		if err != nil && errors.Is(err, ksl.ErrSyntaxError) {
+	ir, err := load(file)
+	if err != nil {
+		if errors.Is(err, ksl.ErrSyntaxError) {
 			return nil, fmt.Errorf("%w:\nfile %s", err, source)
 		}
-	case ".json":
-		ir, err = intermediate.Load(file)
-	}
-	if err != nil {
 		return nil, err
 	}
 
@@ -128,7 +116,7 @@ func loadNamespace(source string) (*semantic.Namespace, error) {
 }
 
 func compileToIL(source string, output *string) error {
-	in, err := openRead(source)
+	in, err := os.Open(source)
 	if err != nil {
 		return err
 	}
@@ -144,7 +132,7 @@ func compileToIL(source string, output *string) error {
 		outPath = *output
 	}
 
-	file, err := openWrite(outPath)
+	file, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 	if err != nil {
 		return err
 	}
@@ -160,12 +148,4 @@ func changeExtension(path, newExt string) string {
 	ext := filepath.Ext(path)
 	path = strings.TrimSuffix(path, ext)
 	return path + newExt
-}
-
-func openRead(file string) (*os.File, error) {
-	return os.Open(file)
-}
-
-func openWrite(file string) (*os.File, error) {
-	return os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 }
