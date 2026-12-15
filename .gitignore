@@ -13,6 +13,9 @@ bin
 # Dependency directories (remove the comment below to include it)
 # vendor/
 
+# Downloaded at make time by the `antlr` target; see external/*.sha256
+external/*.jar
+
 # Go workspace file
 go.work
 go.work.sum
