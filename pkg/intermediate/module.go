@@ -2,6 +2,7 @@ package intermediate
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 
@@ -96,6 +97,7 @@ func LoadFile(filename string) (*Namespace, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer file.Close()
 
 	return Load(file)
 }
@@ -118,19 +120,13 @@ func Store(namespace *Namespace, writer io.Writer) error {
 }
 
 func (b *RelationBody) ToSemantic() (semantic.RelationExpression, error) {
+	if b == nil {
+		return nil, fmt.Errorf("relation body is missing")
+	}
+
 	switch b.Kind {
 	case "self":
-		cardinality, err := toCardinality(b.Cardinality)
-		if err != nil {
-			return nil, err
-		}
-
-		types := make([]*semantic.TypeReference, 0)
-		for _, t := range b.Types {
-			types = append(types, semantic.NewTypeReference(t.Namespace, t.Name, t.SubRelation, t.All))
-		}
-
-		return semantic.NewSelfRelationExpression(types, cardinality), nil
+		return toSelfRelationExpression(b.Cardinality, b.Types)
 	case "reference":
 		return semantic.NewReferenceRelationExpression(b.Relation, nil), nil
 	case "nested_reference":
@@ -152,6 +148,10 @@ func (b *RelationBody) ToSemantic() (semantic.RelationExpression, error) {
 }
 
 func (r *Relation) ToSemantic(t *semantic.Type) (*semantic.Relation, error) {
+	if r == nil {
+		return nil, fmt.Errorf("relation is missing")
+	}
+
 	v, err := toVisibility(r.Visibility)
 	if err != nil {
 		return nil, err
@@ -167,14 +167,18 @@ func (r *Relation) ToSemantic(t *semantic.Type) (*semantic.Relation, error) {
 		return nil, err
 	}
 
-	for _, e := range r.Extensions {
-		sr.AddExtension(e.ToSemantic())
+	if err := addExtensions(r.Extensions, sr.AddExtension); err != nil {
+		return nil, err
 	}
 
 	return sr, nil
 }
 
 func (t *Type) ToSemantic(m *semantic.Namespace) (*semantic.Type, error) {
+	if t == nil {
+		return nil, fmt.Errorf("type is missing")
+	}
+
 	v, err := toVisibility(t.Visibility)
 	if err != nil {
 		return nil, err
@@ -182,8 +186,8 @@ func (t *Type) ToSemantic(m *semantic.Namespace) (*semantic.Type, error) {
 
 	st := semantic.NewType(t.Name, m, v)
 
-	for _, e := range t.Extensions {
-		st.AddExtension(e.ToSemantic())
+	if err := addExtensions(t.Extensions, st.AddExtension); err != nil {
+		return nil, err
 	}
 
 	for _, r := range t.Relations {
@@ -201,10 +205,14 @@ func (t *Type) ToSemantic(m *semantic.Namespace) (*semantic.Type, error) {
 }
 
 func (m *Namespace) ToSemantic() (*semantic.Namespace, error) {
+	if m == nil {
+		return nil, fmt.Errorf("namespace is missing")
+	}
+
 	sm := semantic.NewNamespace(m.Name, m.Imports)
 
-	for _, e := range m.ExtensionReferences {
-		sm.AddExtensionReference(e.ToSemantic())
+	if err := addExtensions(m.ExtensionReferences, sm.AddExtensionReference); err != nil {
+		return nil, err
 	}
 
 	for _, t := range m.Types {
@@ -238,6 +246,10 @@ func (e *ExtensionReference) ToSemantic() *semantic.ExtensionReference {
 }
 
 func (e *ExtensionDefinition) ToSemantic() (*semantic.Extension, error) {
+	if e == nil {
+		return nil, fmt.Errorf("extension definition is missing")
+	}
+
 	visibility, err := toVisibility(e.Visibility)
 	if err != nil {
 		return nil, err
@@ -256,6 +268,10 @@ func (e *ExtensionDefinition) ToSemantic() (*semantic.Extension, error) {
 }
 
 func (dt *DynamicType) ToSemantic() (*semantic.DynamicType, error) {
+	if dt == nil {
+		return nil, fmt.Errorf("dynamic type is missing")
+	}
+
 	name, err := dt.Name.ToSemantic()
 	if err != nil {
 		return nil, err
@@ -280,6 +296,10 @@ func (dt *DynamicType) ToSemantic() (*semantic.DynamicType, error) {
 }
 
 func (dr *DynamicRelation) ToSemantic() (*semantic.DynamicRelation, error) {
+	if dr == nil {
+		return nil, fmt.Errorf("dynamic relation is missing")
+	}
+
 	name, err := dr.Name.ToSemantic()
 	if err != nil {
 		return nil, err
@@ -299,32 +319,20 @@ func (dr *DynamicRelation) ToSemantic() (*semantic.DynamicRelation, error) {
 }
 
 func (dr *DynamicRelationBody) ToSemantic() (semantic.DynamicRelationBody, error) {
+	if dr == nil {
+		return nil, fmt.Errorf("dynamic relation body is missing")
+	}
+
 	switch dr.Kind {
 	case "self":
-		cardinality, err := toCardinality(dr.Cardinality)
-		if err != nil {
-			return nil, err
-		}
-
-		types := make([]*semantic.TypeReference, 0)
-		for _, t := range dr.Types {
-			types = append(types, semantic.NewTypeReference(t.Namespace, t.Name, t.SubRelation, t.All))
-		}
-
-		return semantic.NewSelfRelationExpression(types, cardinality), nil
-	case "reference":
-		relation, err := dr.Relation.ToSemantic()
-		if err != nil {
-			return nil, err
-		}
-		return &semantic.DynamicReferenceRelationExpression{Relation: relation}, nil
-	case "nested_reference":
+		return toSelfRelationExpression(dr.Cardinality, dr.Types)
+	case "reference", "nested_reference":
 		relation, err := dr.Relation.ToSemantic()
 		if err != nil {
 			return nil, err
 		}
 		var subrelation semantic.Name
-		if dr.SubRelation != nil {
+		if dr.Kind == "nested_reference" && dr.SubRelation != nil {
 			subrelation, err = dr.SubRelation.ToSemantic()
 			if err != nil {
 				return nil, err
@@ -348,6 +356,10 @@ func (dr *DynamicRelationBody) ToSemantic() (semantic.DynamicRelationBody, error
 }
 
 func (dn *DynamicName) ToSemantic() (semantic.Name, error) {
+	if dn == nil {
+		return nil, fmt.Errorf("dynamic name is missing")
+	}
+
 	switch dn.Kind {
 	case "literal":
 		return semantic.LiteralName(dn.Value), nil
@@ -367,6 +379,33 @@ func (dn *DynamicName) ToSemantic() (semantic.Name, error) {
 	}
 
 	return nil, semantic.ErrSymbolNotFound
+}
+
+func toSelfRelationExpression(cardinalityStr string, rawTypes []*TypeReference) (*semantic.SelfRelationExpression, error) {
+	cardinality, err := toCardinality(cardinalityStr)
+	if err != nil {
+		return nil, err
+	}
+
+	types := make([]*semantic.TypeReference, 0, len(rawTypes))
+	for _, t := range rawTypes {
+		if t == nil {
+			return nil, fmt.Errorf("self relation body has a null type reference")
+		}
+		types = append(types, semantic.NewTypeReference(t.Namespace, t.Name, t.SubRelation, t.All))
+	}
+
+	return semantic.NewSelfRelationExpression(types, cardinality), nil
+}
+
+func addExtensions(exts []*ExtensionReference, add func(*semantic.ExtensionReference)) error {
+	for _, e := range exts {
+		if e == nil {
+			return fmt.Errorf("extension reference is missing")
+		}
+		add(e.ToSemantic())
+	}
+	return nil
 }
 
 func toVisibility(v string) (semantic.Visibility, error) {
