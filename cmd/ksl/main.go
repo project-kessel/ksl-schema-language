@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +32,7 @@ func main() {
 	if toCompile != nil {
 		err := compileToIL(*toCompile, output)
 		if err != nil {
-			fmt.Printf("Failed to compile: " + err.Error())
+			fmt.Printf("Failed to compile: %s\n", err.Error())
 			os.Exit(1)
 		}
 		return
@@ -91,7 +92,7 @@ func build(sources []string, output *string) error {
 		return err
 	}
 
-	generated, _, err := generator.GenerateSchema(definitions)
+	generated, _, err := generator.GenerateSchema(context.Background(), definitions)
 	if err != nil {
 		return err
 	}
