@@ -1,5 +1,3 @@
-# Proposal (RHCLOUD-54481): whether this repository runs CI on GitHub Actions
-# or Konflux is still undecided. This workflow is ready to use if Actions is chosen.
 name: CI
 
 on:
